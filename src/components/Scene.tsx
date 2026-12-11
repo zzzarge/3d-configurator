@@ -16,15 +16,20 @@ type Props = {
   config: Config;
   exploded: boolean;
   evening: boolean;
+  demo?: boolean;
   onReady?: () => void;
   onInteract?: () => void;
 };
 
-export default function Scene({ config, exploded, evening, onReady, onInteract }: Props) {
+export default function Scene({ config, exploded, evening, demo = false, onReady, onInteract }: Props) {
   const [dpr, setDpr] = useState(() => (typeof window === "undefined" ? 1.5 : Math.min(window.devicePixelRatio, 1.75)));
   const [autoRotate, setAutoRotate] = useState(true);
   const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isSmall = typeof window !== "undefined" && window.innerWidth < 768;
+  // На телефоне камера чуть выше — диван выглядит объёмнее и занимает больше места по вертикали
+  const [startPos] = useState<[number, number, number]>(() =>
+    typeof window !== "undefined" && window.innerWidth < window.innerHeight ? [2.5, 2.25, 3.9] : [3.2, 1.7, 4.4]
+  );
 
   useEffect(() => () => {
     if (idleTimer.current) clearTimeout(idleTimer.current);
@@ -33,7 +38,7 @@ export default function Scene({ config, exploded, evening, onReady, onInteract }
   return (
     <Canvas
       dpr={dpr}
-      camera={{ fov: 30, position: [3.2, 1.7, 4.4], near: 0.1, far: 60 }}
+      camera={{ fov: 30, position: startPos, near: 0.1, far: 60 }}
       gl={{ antialias: true, powerPreference: "high-performance" }}
       style={{ touchAction: "none" }}
       onCreated={({ gl }) => {
@@ -67,8 +72,8 @@ export default function Scene({ config, exploded, evening, onReady, onInteract }
         maxDistance={14}
         minPolarAngle={0.35}
         maxPolarAngle={1.48}
-        autoRotate={autoRotate && !exploded}
-        autoRotateSpeed={0.55}
+        autoRotate={demo || (autoRotate && !exploded)}
+        autoRotateSpeed={demo ? 0.9 : 0.55}
         onStart={() => {
           setAutoRotate(false);
           if (idleTimer.current) clearTimeout(idleTimer.current);
@@ -125,11 +130,14 @@ function CameraRig({ width, exploded }: { width: number; exploded: boolean }) {
   const desired = useMemo(() => {
     const fov = (camera.fov * Math.PI) / 180;
     const aspect = size.width / size.height;
-    const W = width + (exploded ? 1.1 : 0.25);
+    // На вертикальном экране вписываем плотнее — диван крупнее
+    const portrait = aspect < 0.9;
+    const W = width + (exploded ? 1.1 : portrait ? 0.65 : 0.25);
     const H = exploded ? 1.75 : 1.05;
     const dW = W / 2 / (Math.tan(fov / 2) * aspect);
     const dH = H / 2 / Math.tan(fov / 2);
-    return THREE.MathUtils.clamp(Math.max(dW, dH) * 1.12 + 0.55, 2.9, 14);
+    const d = portrait ? Math.max(dW, dH) * 0.98 + 0.3 : Math.max(dW, dH) * 1.12 + 0.55;
+    return THREE.MathUtils.clamp(d, 2.6, 14);
   }, [camera, size, width, exploded]);
 
   useEffect(() => {

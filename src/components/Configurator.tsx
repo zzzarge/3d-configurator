@@ -14,11 +14,13 @@ import {
   formatSom,
   getColor,
   getModel,
+  priceLines,
   totalPrice,
   type Config,
 } from "@/lib/config";
 import OrderModal from "./OrderModal";
 import { labelEls, type LabelId } from "@/lib/labels";
+import { DEMO } from "@/lib/demo";
 
 const Scene = dynamic(() => import("./Scene"), { ssr: false });
 
@@ -60,10 +62,62 @@ export default function Configurator() {
   const [touched, setTouched] = useState(false);
   const [tab, setTab] = useState<StepId>("model");
   const [orderOpen, setOrderOpen] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(true);
+  const [breakdownOpen, setBreakdownOpen] = useState(false);
+  const [demo, setDemo] = useState(false);
+  const [caption, setCaption] = useState<{ k: string; v: string; outro?: boolean } | null>(null);
+  const [captionKey, setCaptionKey] = useState(0);
+  const touchStart = useRef<{ x: number; y: number } | null>(null);
 
   const total = totalPrice(config);
   const shownTotal = useAnimatedNumber(total);
-  const set = <K extends keyof Config>(k: K, v: Config[K]) => setConfig((c) => ({ ...c, [k]: v }));
+  const set = <K extends keyof Config>(k: K, v: Config[K]) => {
+    // лёгкая вибрация на Android (iOS игнорирует)
+    if (typeof navigator !== "undefined" && "vibrate" in navigator) navigator.vibrate?.(8);
+    setConfig((c) => ({ ...c, [k]: v }));
+  };
+
+  // ?demo — режим автопоказа для записи Reels
+  useEffect(() => {
+    setDemo(new URLSearchParams(window.location.search).has("demo"));
+  }, []);
+
+  useEffect(() => {
+    if (!demo || !ready) return;
+    let i = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    const run = () => {
+      const s = DEMO[i];
+      if (s.cfg) setConfig((c) => ({ ...c, ...s.cfg }));
+      if (s.exploded !== undefined) setExploded(s.exploded);
+      if (s.evening !== undefined) setEvening(s.evening);
+      if (s.cap !== undefined) {
+        setCaption(s.cap ? { k: s.cap[0], v: s.cap[1], outro: s.outro } : null);
+        setCaptionKey((n) => n + 1);
+      }
+      timer = setTimeout(() => {
+        i = (i + 1) % DEMO.length;
+        run();
+      }, s.wait);
+    };
+    timer = setTimeout(run, 700);
+    return () => clearTimeout(timer);
+  }, [demo, ready]);
+
+  // свайп по нижней панели: вниз — свернуть, вверх — развернуть
+  const onSheetTouchStart = (e: React.TouchEvent) => {
+    touchStart.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  };
+  const onSheetTouchEnd = (e: React.TouchEvent) => {
+    const s = touchStart.current;
+    touchStart.current = null;
+    if (!s) return;
+    const dx = e.changedTouches[0].clientX - s.x;
+    const dy = e.changedTouches[0].clientY - s.y;
+    if (Math.abs(dy) < 40 || Math.abs(dy) < Math.abs(dx) * 1.5) return;
+    setSheetOpen(dy < 0);
+    setBreakdownOpen(false);
+  };
 
   const options = (step: StepId, mobile: boolean) => {
     const row = mobile ? "flex gap-2 overflow-x-auto no-scrollbar px-4 pb-1 snap-x scroll-px-4" : "grid grid-cols-3 gap-2";
@@ -183,6 +237,7 @@ export default function Configurator() {
             config={config}
             exploded={exploded}
             evening={evening}
+            demo={demo}
             onReady={() => setReady(true)}
             onInteract={() => setTouched(true)}
           />
@@ -239,7 +294,7 @@ export default function Configurator() {
         {/* подсказка */}
         <div
           className={`pointer-events-none absolute inset-x-0 bottom-20 z-10 flex justify-center transition-opacity duration-700 md:bottom-24 ${
-            ready && !touched && !exploded ? "opacity-100" : "opacity-0"
+            ready && !touched && !exploded && !demo ? "opacity-100" : "opacity-0"
           }`}
         >
           <div className="flex items-center gap-2 rounded-full bg-white/70 px-3.5 py-2 text-[12px] text-ink/80 shadow-sm backdrop-blur">
@@ -247,8 +302,60 @@ export default function Configurator() {
           </div>
         </div>
 
+        {/* подписи автопоказа */}
+        {demo && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-[9%] z-10 flex justify-center px-6">
+            {caption && (
+              <div key={captionKey} className="animate-fade-up text-center">
+                <div
+                  className={`text-[11px] uppercase tracking-[0.28em] transition-colors duration-700 ${
+                    evening ? "text-cream/60" : "text-muted"
+                  }`}
+                >
+                  {caption.k}
+                </div>
+                <div
+                  className={`mt-1 font-display leading-none transition-colors duration-700 ${
+                    caption.outro ? "text-[30px] md:text-[40px]" : "text-[42px] md:text-[56px]"
+                  } ${evening ? "text-cream" : "text-ink"}`}
+                >
+                  {caption.v}
+                </div>
+                {!caption.outro && (
+                  <div
+                    className={`mt-3 text-[15px] font-semibold tabular-nums transition-colors duration-700 ${
+                      evening ? "text-cream/80" : "text-ink/80"
+                    }`}
+                  >
+                    {formatSom(shownTotal)}
+                  </div>
+                )}
+                {caption.outro && <div className="mt-3 text-[13px] text-muted">asmantech.com</div>}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* на весь экран (телефон) */}
+        {!demo && (
+          <button
+            onClick={() => {
+              setSheetOpen((v) => !v);
+              setBreakdownOpen(false);
+            }}
+            aria-label={sheetOpen ? "Развернуть 3D на весь экран" : "Показать настройки"}
+            className={`absolute right-4 top-4 z-10 flex h-10 w-10 items-center justify-center rounded-full shadow-[0_8px_24px_-12px_rgba(30,20,10,0.45)] backdrop-blur-md transition-colors active:scale-95 md:hidden ${
+              evening ? "bg-white/15 text-cream" : "bg-white/80 text-ink"
+            }`}
+          >
+            {sheetOpen ? <ExpandIcon /> : <CollapseIcon />}
+          </button>
+        )}
+
         {/* панель действий */}
-        <div className="absolute inset-x-0 bottom-4 z-10 flex justify-center gap-2 md:bottom-7">
+        <div
+          className={`absolute inset-x-0 bottom-4 z-10 flex justify-center gap-2 md:bottom-7 ${demo ? "hidden" : ""}`}
+        >
           <Pill active={exploded} onClick={() => setExploded((v) => !v)} dark={evening}>
             <ExplodeIcon /> {exploded ? "Собрать" : "Разобрать"}
           </Pill>
@@ -273,30 +380,94 @@ export default function Configurator() {
       </section>
 
       {/* ===== Панель: мобильная ===== */}
-      <aside className="relative z-20 -mt-4 rounded-t-[22px] bg-cream pb-[max(env(safe-area-inset-bottom),10px)] shadow-[0_-10px_40px_-20px_rgba(40,30,20,0.35)] md:hidden">
-        <div className="flex gap-1 overflow-x-auto no-scrollbar px-3 pt-3">
-          {STEPS.map((s) => (
-            <button
-              key={s.id}
-              onClick={() => setTab(s.id)}
-              className={`shrink-0 rounded-full px-3.5 py-1.5 text-[13px] transition-colors ${
-                tab === s.id ? "bg-ink text-cream" : "text-muted"
-              }`}
-            >
-              {s.title}
-            </button>
-          ))}
-        </div>
-        <div key={tab} className="animate-fade-up flex h-[124px] items-center">
-          <div className="w-full">{options(tab, true)}</div>
-        </div>
-        <div className="flex items-center justify-between gap-3 border-t border-line px-4 pt-3">
-          <div>
-            <div className="text-[11px] text-muted">{modelName}</div>
-            <div className="text-[20px] font-semibold tabular-nums leading-tight">{formatSom(shownTotal)}</div>
+      <aside
+        className={`relative z-20 -mt-4 rounded-t-[22px] bg-cream pb-[max(env(safe-area-inset-bottom),10px)] shadow-[0_-10px_40px_-20px_rgba(40,30,20,0.35)] md:hidden ${
+          demo ? "hidden" : ""
+        }`}
+        onTouchStart={onSheetTouchStart}
+        onTouchEnd={onSheetTouchEnd}
+      >
+        {/* ручка */}
+        <button
+          onClick={() => {
+            setSheetOpen((v) => !v);
+            setBreakdownOpen(false);
+          }}
+          aria-label={sheetOpen ? "Свернуть панель" : "Развернуть панель"}
+          className="flex w-full justify-center pb-1 pt-2.5"
+        >
+          <span className="h-1 w-10 rounded-full bg-[#d8cfc2]" />
+        </button>
+
+        <div
+          className="grid transition-[grid-template-rows] duration-500 ease-[cubic-bezier(0.2,0.8,0.2,1)]"
+          style={{ gridTemplateRows: sheetOpen ? "1fr" : "0fr" }}
+        >
+          <div className="min-h-0 overflow-hidden">
+            <div className="flex gap-1 overflow-x-auto no-scrollbar px-3 pt-1">
+              {STEPS.map((s) => (
+                <button
+                  key={s.id}
+                  onClick={() => setTab(s.id)}
+                  className={`shrink-0 rounded-full px-3.5 py-1.5 text-[13px] transition-colors ${
+                    tab === s.id ? "bg-ink text-cream" : "text-muted"
+                  }`}
+                >
+                  {s.title}
+                </button>
+              ))}
+            </div>
+            <div key={tab} className="animate-fade-up flex h-[124px] items-center">
+              <div className="w-full">{options(tab, true)}</div>
+            </div>
           </div>
+        </div>
+
+        {/* расшифровка цены */}
+        <div
+          className={`absolute inset-x-3 bottom-[calc(100%-8px)] origin-bottom rounded-2xl bg-white p-4 shadow-[0_20px_50px_-20px_rgba(30,20,10,0.5)] transition-all duration-300 ${
+            breakdownOpen ? "translate-y-0 scale-100 opacity-100" : "pointer-events-none translate-y-2 scale-[0.98] opacity-0"
+          }`}
+        >
+          <div className="mb-2 text-[11px] uppercase tracking-[0.16em] text-muted">Из чего складывается цена</div>
+          {priceLines(config).map((l) => (
+            <div key={l.label} className="flex items-baseline justify-between gap-3 py-1 text-[13px]">
+              <span>
+                <span className="text-muted">{l.label}: </span>
+                {l.value}
+              </span>
+              <span className="shrink-0 tabular-nums text-muted">
+                {l.label === "Модель" ? formatSom(l.price) : formatPlus(l.price)}
+              </span>
+            </div>
+          ))}
+          <div className="mt-2 flex justify-between border-t border-line pt-2 text-[13px]">
+            <span className="text-muted">Размер</span>
+            <span>{dimensionsLabel(config)}</span>
+          </div>
+        </div>
+
+        <div className={`flex items-center justify-between gap-3 px-4 pt-3 ${sheetOpen ? "border-t border-line" : ""}`}>
+          <button onClick={() => setBreakdownOpen((v) => !v)} className="text-left" aria-expanded={breakdownOpen}>
+            <div className="flex items-center gap-1 text-[11px] text-muted">
+              {modelName}
+              <svg
+                width="10"
+                height="10"
+                viewBox="0 0 10 10"
+                className={`transition-transform duration-300 ${breakdownOpen ? "rotate-180" : ""}`}
+                aria-hidden
+              >
+                <path d="M2 6.5 5 3.5l3 3" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+              </svg>
+            </div>
+            <div className="text-[20px] font-semibold tabular-nums leading-tight">{formatSom(shownTotal)}</div>
+          </button>
           <button
-            onClick={() => setOrderOpen(true)}
+            onClick={() => {
+              setBreakdownOpen(false);
+              setOrderOpen(true);
+            }}
             className="rounded-full bg-ink px-5 py-3 text-[14px] font-semibold text-cream active:scale-[0.97]"
           >
             Оформить заказ
@@ -305,7 +476,7 @@ export default function Configurator() {
       </aside>
 
       {/* ===== Панель: десктоп ===== */}
-      <aside className="hidden w-[420px] shrink-0 flex-col border-l border-line bg-cream md:flex">
+      <aside className={`hidden w-[420px] shrink-0 flex-col border-l border-line bg-cream ${demo ? "" : "md:flex"}`}>
         <div className="flex-1 overflow-y-auto no-scrollbar px-7 pb-6 pt-7">
           <div className="text-[11px] uppercase tracking-[0.18em] text-muted">Конфигуратор</div>
           <h1 className="mt-1 font-display text-[30px] leading-tight">Соберите свой диван</h1>
@@ -485,6 +656,20 @@ function SunIcon() {
     <svg {...icon} aria-hidden>
       <circle cx="12" cy="12" r="4" />
       <path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+    </svg>
+  );
+}
+function ExpandIcon() {
+  return (
+    <svg {...icon} aria-hidden>
+      <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+    </svg>
+  );
+}
+function CollapseIcon() {
+  return (
+    <svg {...icon} aria-hidden>
+      <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
     </svg>
   );
 }
